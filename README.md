@@ -11,7 +11,7 @@ The `[#image N]` attachments come from [pi-paster](https://www.npmjs.com/package
 
 - pi running in WSL 2.
 - Windows Terminal for Ctrl+V. [How it works](#how-it-works) explains why. Alt+V works in any terminal that passes the key through to pi.
-- `powershell.exe` on your WSL `PATH`. WSL sets this up by default.
+- Windows PowerShell, which comes with Windows. The extension runs `powershell.exe` from your WSL `PATH`, where WSL puts it by default, or from `C:\Windows\System32\WindowsPowerShell\v1.0` when it isn't there. A shell started over SSH, or a terminal multiplexer's server started from one, has no Windows folders on its `PATH` and none of WSL's variables. The extension detects WSL from the kernel version in that case. Pi itself doesn't, so there it binds its image-paste key to Ctrl+V alone and Alt+V does nothing. Ctrl+V still works.
 
 ## Install
 

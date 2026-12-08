@@ -7,7 +7,9 @@ import {
 	InlineLoader,
 	isEmptyPaste,
 	isExpiredSnip,
+	isMissingCommand,
 	isPasteImageKey,
+	isWsl,
 	nextSnipPath,
 	rewritePaste,
 	snipFileName,
@@ -75,6 +77,27 @@ describe("image paste trigger", () => {
 	test("text paste is not empty", () => assert.equal(isEmptyPaste("\x1b[200~hello\x1b[201~"), false));
 	test("whitespace paste is not empty", () => assert.equal(isEmptyPaste("\x1b[200~ \x1b[201~"), false));
 	test("alt+v is not an empty paste", () => assert.equal(isEmptyPaste("\x1bv"), false));
+});
+
+describe("WSL detection", () => {
+	const WSL_KERNEL = "Linux version 6.18.58.1-microsoft-standard-WSL2 (root@1a2b) #1 SMP";
+	const NATIVE_KERNEL = "Linux version 6.8.0-45-generic (buildd@lcy02) #45-Ubuntu SMP";
+
+	test("a shell WSL started", () => assert.equal(isWsl("linux", { WSL_DISTRO_NAME: "Ubuntu" }, () => NATIVE_KERNEL), true));
+	test("WSL_INTEROP alone", () => assert.equal(isWsl("linux", { WSL_INTEROP: "/run/WSL/1_interop" }, () => NATIVE_KERNEL), true));
+	test("a shell started over SSH, without WSL's variables", () => assert.equal(isWsl("linux", {}, () => WSL_KERNEL), true));
+	test("native Linux", () => assert.equal(isWsl("linux", {}, () => NATIVE_KERNEL), false));
+	test("unreadable /proc/version", () => assert.equal(isWsl("linux", {}, () => undefined), false));
+	test("macOS", () => assert.equal(isWsl("darwin", { WSL_DISTRO_NAME: "Ubuntu" }, () => WSL_KERNEL), false));
+});
+
+describe("PowerShell fallback", () => {
+	const failure = (code: string) => Object.assign(new Error(`spawn powershell.exe ${code}`), { code });
+
+	test("not on PATH", () => assert.equal(isMissingCommand(failure("ENOENT")), true));
+	test("other spawn failures", () => assert.equal(isMissingCommand(failure("EACCES")), false));
+	test("a timeout", () => assert.equal(isMissingCommand(Object.assign(new Error("timed out"), { killed: true })), false));
+	test("not an error", () => assert.equal(isMissingCommand("ENOENT"), false));
 });
 
 describe("progress spinner", () => {

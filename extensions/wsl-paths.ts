@@ -14,7 +14,7 @@
  *    Snips older than 7 days are deleted when pi starts.
  */
 import { execFile } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { mkdir, readdir, stat, unlink } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -27,9 +27,39 @@ const PASTE_END = "\x1b[201~";
 const TOKEN = /"([^"]*)"|'([^']*)'|([^\s"']+)/g;
 const SNIP_DIR = join(process.env.XDG_CACHE_HOME || join(homedir(), ".cache"), "pi-clipboard");
 const SNIP_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
-const IS_WSL = process.platform === "linux" && Boolean(process.env.WSL_DISTRO_NAME || process.env.WSL_INTEROP);
+// WSL puts Windows' folders on PATH only for the shells it starts itself.
+const POWERSHELL_WINDOWS_PATH = String.raw`C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`;
 
 const execFileAsync = promisify(execFile);
+
+function readProcVersion(): string | undefined {
+	try {
+		return readFileSync("/proc/version", "utf8");
+	} catch {
+		return undefined;
+	}
+}
+
+/**
+ * Whether pi runs in WSL. Shells WSL starts have WSL_DISTRO_NAME and WSL_INTEROP, but a process
+ * started over SSH has neither (e.g. a herdr server that a remote attach launched, and every pane
+ * it spawns), so the kernel's version string decides then.
+ */
+export function isWsl(
+	platform: NodeJS.Platform = process.platform,
+	env: NodeJS.ProcessEnv = process.env,
+	procVersion: () => string | undefined = readProcVersion,
+): boolean {
+	if (platform !== "linux") return false;
+	if (env.WSL_DISTRO_NAME || env.WSL_INTEROP) return true;
+	return /microsoft|wsl/i.test(procVersion() ?? "");
+}
+
+const IS_WSL = isWsl();
+
+export function isMissingCommand(error: unknown): boolean {
+	return error instanceof Error && "code" in error && error.code === "ENOENT";
+}
 
 export function toWslPath(winPath: string): string | undefined {
 	const drive = /^([A-Za-z]):[\\/](.*)$/s.exec(winPath);
@@ -108,6 +138,18 @@ export class InlineLoader extends Loader {
 	}
 }
 
+/** Runs Windows PowerShell, by its full path when it isn't on PATH. */
+async function runPowerShell(args: string[]): Promise<string> {
+	const options = { timeout: 15_000 };
+	try {
+		return (await execFileAsync("powershell.exe", args, options)).stdout;
+	} catch (error) {
+		if (!isMissingCommand(error)) throw error;
+		const powershell = (await execFileAsync("wslpath", ["-u", POWERSHELL_WINDOWS_PATH])).stdout.trim();
+		return (await execFileAsync(powershell, args, options)).stdout;
+	}
+}
+
 /** Saves the Windows clipboard image as a PNG and returns its path, or undefined if the clipboard holds no image. */
 async function saveClipboardImage(): Promise<string | undefined> {
 	await mkdir(SNIP_DIR, { recursive: true });
@@ -119,9 +161,7 @@ async function saveClipboardImage(): Promise<string | undefined> {
 		"$img = [System.Windows.Forms.Clipboard]::GetImage()",
 		`if ($img) { $img.Save('${winPath.replaceAll("'", "''")}', [System.Drawing.Imaging.ImageFormat]::Png); 'ok' } else { 'empty' }`,
 	].join("; ");
-	const { stdout } = await execFileAsync("powershell.exe", ["-NoProfile", "-NonInteractive", "-STA", "-Command", script], {
-		timeout: 15_000,
-	});
+	const stdout = await runPowerShell(["-NoProfile", "-NonInteractive", "-STA", "-Command", script]);
 	return stdout.trim() === "ok" && existsSync(file) ? file : undefined;
 }
 
